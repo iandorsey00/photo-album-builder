@@ -1,0 +1,10 @@
+*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/requirements.txt
+!/scripts/
+!/scripts/build_album.py
+!/examples/
+!/examples/album-plan.example.csv
+!/examples/generate_sample_images.py
