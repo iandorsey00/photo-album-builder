@@ -1,0 +1,54 @@
+# Warm, portrait gallery: a restrained variation on the original standard.
+[page]
+width = 8.5
+height = 11
+margin = 0.8
+background = "#F7F3E9"
+
+[cover]
+size = 52
+color = "#344A42"
+align = "center"
+vertical = "center"
+tracking = 0
+line_height = 1.2
+outline_volume = false
+
+[divider]
+size = 42
+color = "#344A42"
+background = "#E8EDE5"
+tracking = 0
+line_height = 1.15
+
+[header]
+size = 13
+color = "#344A42"
+align = "center"
+outline_volume = false
+gap = 16
+
+[section]
+size = 11
+color = "#647568"
+align = "center"
+gap = 18
+
+[caption]
+size = 11
+color = "#344A42"
+align = "center"
+line_height = 1.35
+gap = 16
+
+[photo]
+border_color = "#9CA89D"
+border_width = 0.75
+
+[footer]
+size = 10
+color = "#647568"
+align = "center"
+rule_color = "#9CA89D"
+rule_width = 0.6
+rule_span = "content"
