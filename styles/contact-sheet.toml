@@ -1,0 +1,45 @@
+# Landscape layout with two photos per page. Sections remain separate.
+[page]
+width = 11
+height = 8.5
+margin = 0.65
+background = "#FFFFFF"
+
+[cover]
+visible = false
+
+[divider]
+visible = false
+
+[header]
+size = 18
+align = "center"
+outline_volume = false
+gap = 12
+
+[section]
+size = 12
+align = "center"
+gap = 14
+
+[photo]
+columns = 2
+rows = 1
+column_gap = 24
+min_size = 100
+vertical = "top"
+border_color = "#B4B8B9"
+border_width = 0.6
+
+[caption]
+size = 10
+align = "center"
+position = "top"
+gap = 12
+
+[footer]
+size = 10
+align = "center"
+rule_color = "#B4B8B9"
+rule_width = 0.6
+rule_span = "content"

@@ -1,2 +1,3 @@
 Pillow>=10
 reportlab>=4
+tomli>=2; python_version < "3.11"

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Build one-photo-per-page albums from a CSV; see README.md for usage."""
+"""Build photographic albums from a CSV and optional TOML design preset."""
 import argparse
 import csv
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
+from itertools import groupby
 from pathlib import Path
+import unicodedata
 import os
 import re
 import sys
@@ -15,6 +17,8 @@ import reportlab
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
+
+from album_style import load_style, font_override
 
 
 def resolve(root, value):
@@ -60,10 +64,116 @@ def load_plan(root, plan):
     return sorted(rows, key=lambda row: row['_order'])
 
 
-def make_paragraph(text, size, color, width, font_path, align='left', tracking=0, line_height=1.2, outline_suffix=''):
+LOCALIZED_FIELDS = ('section', 'date_label', 'time_label', 'location_label', 'caption')
+
+
+def shared_value(field, value, language):
+    """Recognize language-independent dates/times and the existing circa convention."""
+    if field == 'date_label':
+        match = re.fullmatch(r'(\d{4}) circa|circa (\d{4})|约\s*(\d{4})\s*年', value, re.IGNORECASE)
+        if match:
+            year = next(group for group in match.groups() if group)
+            return f'约{year}年' if language == 'zh-Hans' else f'Circa {year}'
+        if re.fullmatch(r'\d{4}(?:-\d{2}(?:-\d{2})?)?', value):
+            if language == 'zh-Hans':
+                parts = value.split('-')
+                return ''.join(f'{int(part)}{unit}' for part, unit in zip(parts, '年月日'))
+            return value
+    if field == 'time_label' and re.fullmatch(r'\d{1,2}:\d{2}(?::\d{2})?', value):
+        return value
+    return None
+
+
+def localized_rows(rows, language, allow_untranslated=False):
+    result = []
+    missing = []
+    for original in rows:
+        row = dict(original)
+        row['_section_key'] = row.get('section') or row.get('section_zh', '')
+        for field in LOCALIZED_FIELDS:
+            en, zh = row.get(field, ''), row.get(field + '_zh', '')
+            selected, other = (zh, en) if language == 'zh-Hans' else (en, zh)
+            if not selected and other:
+                shared = shared_value(field, other, language)
+                if shared is not None:
+                    selected = shared
+                elif allow_untranslated:
+                    selected = other
+                else:
+                    missing.append(f"row {row['_line']}: {field + '_zh' if language == 'zh-Hans' else field}")
+            row[field] = shared_value(field, selected, language) or selected
+        result.append(row)
+    if missing:
+        raise ValueError('Missing edition translations: ' + '; '.join(missing)
+                         + '. Fill these columns or use --allow-untranslated for a draft.')
+    return result
+
+
+def is_cjk(char):
+    return (unicodedata.east_asian_width(char) in {'W', 'F'}
+            and not char.isspace())
+
+
+def wrap_line(line, measure, max_width):
+    """Wrap on spaces or CJK character boundaries, preserving Latin words."""
+    # Tokenize wide characters individually but keep opening/closing punctuation
+    # with the adjacent text as far as possible.
+    tokens = re.findall(r'\s+|[^\s]', line)
+    units = []
+    word = ''
+    for token in tokens:
+        if token.isspace() or is_cjk(token):
+            if word:
+                units.append(word)
+                word = ''
+            units.append(' ' if token.isspace() else token)
+        else:
+            word += token
+    if word:
+        units.append(word)
+    no_start = '，。！？；：、）》」』】〕〉…％,.!?;:)'
+    no_end = '（《「『【〔〈('
+    grouped = []
+    for unit in units:
+        if grouped and (unit[0] in no_start or grouped[-1][-1] in no_end):
+            grouped[-1] += unit
+        else:
+            grouped.append(unit)
+    lines = []
+    current = ''
+    for unit in grouped:
+        candidate = (current + unit).lstrip()
+        if current.strip() and measure(candidate.rstrip()) > max_width:
+            lines.append(current.rstrip())
+            candidate = unit.lstrip()
+        if measure(candidate.rstrip()) > max_width:
+            raise ValueError(f'Text does not fit on the page: {unit}')
+        current = candidate
+    lines.append(current.rstrip())
+    return lines
+
+
+def default_font_for(language):
+    if language == 'en':
+        return str(Path(reportlab.__file__).with_name('fonts') / 'VeraBd.ttf'), 0
+    candidates = [
+        (Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'), 2),
+        (Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'), 2),
+        (Path.home() / 'Library/Fonts/NotoSansSC-Regular.ttf', 0),
+        (Path.home() / '.local/share/fonts/NotoSansSC-Regular.ttf', 0),
+        (Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts/msyh.ttc', 0),
+    ]
+    for path, index in candidates:
+        if path.is_file():
+            return str(path), index
+    raise ValueError('No Simplified Chinese font found. Install Noto Sans SC or provide '
+                     '--cover-font and --heading-font with Chinese glyphs.')
+
+
+def make_paragraph(text, size, color, width, font_path, align='left', tracking=0, line_height=1.2, outline_suffix='', font_index=0, background='#FFFFFF'):
     # Draw complete text blocks as static graphics at 576 dpi.
     scale = 8
-    font = ImageFont.truetype(str(Path(font_path).expanduser()), size * scale)
+    font = ImageFont.truetype(str(Path(font_path).expanduser()), round(size * scale), index=font_index)
     pixel_width = int(width * scale)
     tracking_px = tracking * size * scale
 
@@ -72,23 +182,14 @@ def make_paragraph(text, size, color, width, font_path, align='left', tracking=0
 
     lines = []
     for line in text.split('\n'):
-        current = ''
-        for word in line.split():
-            candidate = f'{current} {word}' if current else word
-            if current and measure(candidate) > pixel_width:
-                lines.append(current)
-                candidate = word
-            if measure(candidate) > pixel_width:
-                raise ValueError(f'Text does not fit on the page: {word}')
-            current = candidate
-        lines.append(current)
+        lines.extend(wrap_line(line, measure, pixel_width))
     leading = round(size * scale * line_height)
     height = len(lines) * leading / scale
 
     def draw(pdf, x, y):
         if not text.strip():
             return
-        graphic = Image.new('RGB', (pixel_width, len(lines) * leading), 'white')
+        graphic = Image.new('RGB', (pixel_width, len(lines) * leading), background)
         painter = ImageDraw.Draw(graphic)
         for index, line in enumerate(lines):
             outline_start = len(line)
@@ -111,13 +212,83 @@ def make_paragraph(text, size, color, width, font_path, align='left', tracking=0
                     advance = font.getlength(prefix) - font.getlength(char)
                     outlined = char_index >= outline_start
                     painter.text((x_start + advance + char_index * tracking_px, y_start),
-                                 char, font=font, fill="white" if outlined else color,
+                                 char, font=font, fill=background if outlined else color,
                                  stroke_width=stroke if outlined else 0, stroke_fill=color)
             else:
                 painter.text((x_start, y_start), line, font=font, fill=color)
         pdf.drawImage(ImageReader(graphic), x, y, width=pixel_width / scale, height=height)
 
     return draw, height
+
+
+def caption_text(row, language):
+    date_time = ' '.join(filter(None, [row.get('date_label'), row.get('time_label')]))
+    label_parts, seen = [], set()
+    for value in (date_time, row.get('location_label', ''), row.get('caption', '')):
+        part = value.strip().rstrip('.。')
+        key = ' '.join(part.casefold().split())
+        if key and key not in seen:
+            seen.add(key)
+            label_parts.append(part)
+    separator = '。' if language == 'zh-Hans' else '. '
+    return separator.join(label_parts) + separator.rstrip() if label_parts else ''
+
+
+def horizontal_offset(space, align):
+    return space * {'left': 0, 'center': 0.5, 'right': 1}[align]
+
+
+def vertical_offset(space, align):
+    return space * {'bottom': 0, 'center': 0.5, 'top': 1}[align]
+
+
+def draw_photo(pdf, row, x, y, width, height, style, background, warnings):
+    """Draw a single oriented photograph in its layout frame."""
+    with Image.open(row['_source']) as original:
+        if original.format not in {'JPEG', 'PNG', 'MPO'}:
+            raise ValueError(f"CSV row {row['_line']}: file content is not JPEG, PNG, or MPO.")
+        im = ImageOps.exif_transpose(original)
+        rotation = row.get('rotation_degrees', '') or '0'
+        if rotation not in {'0', '90', '180', '270'}:
+            raise ValueError(f"CSV row {row['_line']}: rotation_degrees must be 0, 90, 180, or 270.")
+        if rotation != '0':
+            im = im.rotate(int(rotation), expand=True)
+        if im.mode in {'RGBA', 'LA'} or 'transparency' in im.info:
+            rgba = im.convert('RGBA')
+            image = Image.new('RGB', rgba.size, background)
+            image.paste(rgba, mask=rgba.getchannel('A'))
+        else:
+            image = im.convert('RGB')
+        pixel_w, pixel_h = image.size
+        if style['fit'] == 'cover':
+            # Opt-in crop only: keep original pixels and crop the excess from
+            # the selected alignment rather than resampling or stretching.
+            crop_w = max(1, min(pixel_w, round(pixel_h * width / height)))
+            crop_h = max(1, min(pixel_h, round(pixel_w * height / width)))
+            left = round(horizontal_offset(pixel_w - crop_w, style['align']))
+            upper = round(vertical_offset(pixel_h - crop_h, {
+                'top': 'bottom', 'bottom': 'top', 'center': 'center'
+            }[style['vertical']]))
+            image = image.crop((left, upper, left + crop_w, upper + crop_h))
+            draw_w, draw_h = width, height
+            ppi = 72 * min(crop_w / width, crop_h / height)
+        else:
+            scale = min(width / pixel_w, height / pixel_h)
+            draw_w, draw_h = pixel_w * scale, pixel_h * scale
+            ppi = 72 / scale
+        if ppi < style['resolution_warning']:
+            warnings.append(f"{row['relative_path']}: {ppi:.0f} pixels/inch at placed size")
+        # Re-encode without carrying private metadata into the PDF image.
+        encoded = BytesIO()
+        image.save(encoded, format='PNG')
+        encoded.seek(0)
+        image_x = x + horizontal_offset(width - draw_w, style['align'])
+        image_y = y + vertical_offset(height - draw_h, style['vertical'])
+        pdf.drawImage(ImageReader(encoded), image_x, image_y, width=draw_w, height=draw_h)
+        if style['border_width']:
+            pdf.setStrokeColor(HexColor(style['border_color']))
+            pdf.setLineWidth(style['border_width'])
+            pdf.rect(image_x, image_y, draw_w, draw_h, stroke=1, fill=0)
 
 
 def build(args):
@@ -128,20 +299,44 @@ def build(args):
         raise ValueError('Output must have a .pdf extension.')
     if output.exists() and not args.force:
         raise ValueError('Output exists. Choose another filename or pass --force.')
-    if not (4 <= args.width <= 24 and 4 <= args.height <= 24):
-        raise ValueError('Page width and height must be between 4 and 24 inches.')
-    if not (0.35 <= args.margin < min(args.width, args.height) / 3):
-        raise ValueError('Margin must be at least 0.35 inches and less than one-third of the page.')
-    rows = load_plan(root, plan)
-    page_w, page_h, margin = args.width * 72, args.height * 72, args.margin * 72
+    style = load_style(resolve(root, args.style) if args.style else None,
+                       width=args.width, height=args.height, margin=args.margin)
+    rows = localized_rows(load_plan(root, plan), args.language, args.allow_untranslated)
+    if args.title is None:
+        args.title = '照片相册' if args.language == 'zh-Hans' else 'Photo Album'
+    font_language = args.language
+    if font_language == 'en' and any(
+        is_cjk(char) for text in [args.title, args.volume, *(
+            row[field] for row in rows for field in LOCALIZED_FIELDS)]
+        for char in text
+    ):
+        font_language = 'zh-Hans'
+
+    page = style['page']
+    page_w, page_h, margin = page['width'] * 72, page['height'] * 72, page['margin'] * 72
     width = page_w - 2 * margin
     volume = args.volume.strip()
     running_title = ' '.join(filter(None, (args.title, volume)))
-    cover_title = '\n'.join(filter(None, (args.title, volume)))
-    title, title_h = make_paragraph(running_title, 15, '#000000', width, args.cover_font,
-                                    tracking=-0.025, outline_suffix=volume)
-    if title_h > 60:
-        raise ValueError('Album title is too long for the page width.')
+    cover_title = ('\n' if style['cover']['volume_new_line'] else ' ').join(
+        filter(None, (args.title, volume)))
+    background = page['background']
+
+    def paragraph(role, text, available_width, *, bg=background, outline=''):
+        settings = style[role]
+        if role in ('cover', 'divider', 'header'):
+            cli_font, cli_index = args.cover_font, args.cover_font_index
+        else:
+            cli_font, cli_index = args.heading_font, args.heading_font_index
+        selected_font = (cli_font, cli_index) if cli_font else font_override(settings, args.language)
+        font_path, font_index = selected_font or default_font_for(font_language)
+        return make_paragraph(text, settings['size'], settings['color'], available_width,
+                              font_path, align=settings['align'], tracking=settings['tracking'],
+                              line_height=settings['line_height'], outline_suffix=outline,
+                              font_index=font_index, background=bg)
+
+    title, title_h = (paragraph('header', running_title, width,
+                               outline=volume if style['header']['outline_volume'] else '')
+                      if style['header']['visible'] and running_title else (None, 0))
     output.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(prefix='.album-', suffix='.pdf', dir=output.parent)
     os.close(handle)
@@ -152,92 +347,98 @@ def build(args):
         pdf.setTitle(running_title)
         pdf.setAuthor('')
 
-        def divider(text, size, *, cover=False):
-            draw, height = make_paragraph(text, size, '#000000', width,
-                                          args.cover_font,
-                                          align='right' if cover else 'center',
-                                          tracking=-0.025, line_height=0.95,
-                                          outline_suffix=volume if cover else '')
+        def paint_background(color):
+            if color.upper() != '#FFFFFF':
+                pdf.setFillColor(HexColor(color))
+                pdf.rect(0, 0, page_w, page_h, stroke=0, fill=1)
+
+        def divider(role, text):
+            settings = style[role]
+            bg = settings['background'] or background
+            paint_background(bg)
+            draw, height = paragraph(role, text, width, bg=bg,
+                                     outline=volume if role == 'cover' and settings['outline_volume'] else '')
             if height > page_h - 2 * margin:
-                raise ValueError('Title or section heading does not fit on the page.')
-            y = page_h - margin - height if cover else (page_h - height) / 2
+                raise ValueError(f'[{role}]: title or section heading does not fit on the page.')
+            y = margin + vertical_offset(page_h - 2 * margin - height, settings['vertical'])
             draw(pdf, margin, y)
             pdf.showPage()
 
-        divider(cover_title, 60, cover=True)
-        page_count = 1
-        previous_section = ''
-
-        for index, row in enumerate(rows, 1):
-            section_name = row.get('section', '')
-            if section_name and section_name != previous_section:
-                divider(section_name, 60)
-                page_count += 1
-            previous_section = section_name
-            top = page_h - margin
-            title(pdf, margin, top - title_h)
-            top -= title_h + 10
-            if row.get('section'):
-                section, section_h = make_paragraph(row['section'], 12, '#000000', width, args.heading_font)
-                section(pdf, margin, top - section_h)
-                top -= section_h + 12
-            date_label = re.sub(r'^(\d{4}) circa$', r'Circa \1',
-                                row.get('date_label', ''), flags=re.IGNORECASE)
-            date_time = ' '.join(filter(None, [date_label, row.get('time_label')]))
-            label_parts = []
-            seen = set()
-            for value in (date_time, row.get('location_label', ''), row.get('caption', '')):
-                part = value.strip().rstrip('.')
-                key = ' '.join(part.casefold().split())
-                if key and key not in seen:
-                    seen.add(key)
-                    label_parts.append(part)
-            label = '. '.join(label_parts) + '.' if label_parts else ''
-            label_p, label_h = make_paragraph(label, 12, '#000000', width, args.heading_font)
-            text_h = label_h if label else 0
-            image_bottom = margin + 26 + text_h + 16
-            image_h = top - image_bottom
-            if image_h < 144 or text_h > page_h * 0.3:
-                raise ValueError(f"CSV row {row['_line']}: label/section too long; shorten it or enlarge the page.")
-            with Image.open(row['_source']) as original:
-                if original.format not in {'JPEG', 'PNG', 'MPO'}:
-                    raise ValueError(f"CSV row {row['_line']}: file content is not JPEG, PNG, or MPO.")
-                im = ImageOps.exif_transpose(original)
-                rotation = row.get('rotation_degrees', '') or '0'
-                if rotation not in {'0', '90', '180', '270'}:
-                    raise ValueError(f"CSV row {row['_line']}: rotation_degrees must be 0, 90, 180, or 270.")
-                if rotation != '0':
-                    im = im.rotate(int(rotation), expand=True)
-                if im.mode in {'RGBA', 'LA'} or 'transparency' in im.info:
-                    rgba = im.convert('RGBA')
-                    image = Image.new('RGB', rgba.size, 'white')
-                    image.paste(rgba, mask=rgba.getchannel('A'))
-                else:
-                    image = im.convert('RGB')
-                pixel_w, pixel_h = image.size
-                scale = min(width / pixel_w, image_h / pixel_h)
-                draw_w, draw_h = pixel_w * scale, pixel_h * scale
-                ppi = 72 / scale
-                if ppi < 200:
-                    warnings.append(f"{row['relative_path']}: {ppi:.0f} pixels/inch at placed size")
-                # Re-encode in memory without carrying private metadata into the PDF image.
-                encoded = BytesIO()
-                image.save(encoded, format='PNG')
-                encoded.seek(0)
-                pdf.drawImage(ImageReader(encoded), margin + (width - draw_w) / 2,
-                              image_bottom + (image_h - draw_h) / 2,
-                              width=draw_w, height=draw_h)
-            rule_y = margin + 12
-            rule_gap = 8
-            if label:
-                label_p(pdf, margin, rule_y + rule_gap)
-            pdf.setStrokeColor(HexColor('#000000'))
-            pdf.line(0, rule_y, page_w, rule_y)
-            footer, footer_h = make_paragraph(str(index), 12, '#000000',
-                                              width, args.heading_font, align='right')
-            footer(pdf, margin, rule_y - rule_gap - footer_h)
-            pdf.showPage()
+        page_count = photo_page_count = 0
+        if style['cover']['visible']:
+            divider('cover', cover_title)
             page_count += 1
+
+        photo = style['photo']
+        caption = style['caption']
+        footer = style['footer']
+        capacity = photo['rows'] * photo['columns']
+        # Do not mix sections on one page, even when using multi-photo grids.
+        for section_key, section_group in groupby(rows, key=lambda row: row['_section_key']):
+            section_rows = list(section_group)
+            if section_key and style['divider']['visible']:
+                divider('divider', section_rows[0]['section'])
+                page_count += 1
+            for start in range(0, len(section_rows), capacity):
+                batch = section_rows[start:start + capacity]
+                paint_background(background)
+                photo_page_count += 1
+                top = page_h - margin
+                if title:
+                    title(pdf, margin, top - title_h)
+                    top -= title_h + style['header']['gap']
+                section_name = batch[0].get('section', '')
+                if section_name and style['section']['visible']:
+                    section, section_h = paragraph('section', section_name, width)
+                    section(pdf, margin, top - section_h)
+                    top -= section_h + style['section']['gap']
+
+                rule_y = margin + footer['rule_offset']
+                bottom = rule_y + footer['rule_gap'] if (footer['visible'] or footer['rule_visible']) else margin
+                cell_width = (width - (photo['columns'] - 1) * photo['column_gap']) / photo['columns']
+                cell_height = (top - bottom - (photo['rows'] - 1) * photo['row_gap']) / photo['rows']
+                if min(cell_width, cell_height) < photo['min_size']:
+                    raise ValueError('[photo]: layout has too little space for photographs. '
+                                     'Reduce the grid, margins, font sizes, or spacing.')
+
+                for index, row in enumerate(batch):
+                    r, c = divmod(index, photo['columns'])
+                    cell_x = margin + c * (cell_width + photo['column_gap'])
+                    cell_top = top - r * (cell_height + photo['row_gap'])
+                    cell_bottom = cell_top - cell_height
+                    label = caption_text(row, args.language) if caption['visible'] else ''
+                    label_p, text_h = paragraph('caption', label, cell_width) if label else (None, 0)
+                    gap = caption['gap'] if caption['visible'] else 0
+                    image_h = cell_height - text_h - gap
+                    if min(cell_width, image_h) < photo['min_size'] or text_h > page_h * caption['max_page_fraction']:
+                        raise ValueError(f"CSV row {row['_line']}: caption/layout leaves too little room "
+                                         "for the photo; shorten the caption or adjust the style.")
+                    if caption['position'] == 'top':
+                        image_bottom = cell_bottom
+                        label_y = cell_top - text_h
+                    else:
+                        label_y = cell_bottom
+                        image_bottom = cell_bottom + text_h + gap
+                    draw_photo(pdf, row, cell_x, image_bottom, cell_width, image_h,
+                               photo, background, warnings)
+                    if label_p:
+                        label_p(pdf, cell_x, label_y)
+
+                if footer['rule_visible']:
+                    pdf.setStrokeColor(HexColor(footer['rule_color']))
+                    pdf.setLineWidth(footer['rule_width'])
+                    left = margin if footer['rule_span'] == 'content' else 0
+                    pdf.line(left, rule_y, page_w - left, rule_y)
+                if footer['visible']:
+                    number = photo_page_count if footer['numbering'] == 'photo_pages' else page_count + 1
+                    footer_p, footer_h = paragraph('footer', str(number), width)
+                    footer_y = rule_y - footer['rule_gap'] - footer_h
+                    if footer_y < 0:
+                        raise ValueError('[footer]: number falls outside the page. Increase the margin '
+                                         'or rule_offset, or decrease the size or rule_gap.')
+                    footer_p(pdf, margin, footer_y)
+                pdf.showPage()
+                page_count += 1
         pdf.save()
         if args.force:
             os.replace(temporary, output)
@@ -251,22 +452,25 @@ def build(args):
         print(f'Warning: {warning}', file=sys.stderr)
     print(f'Created {output} ({page_count} pages)')
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', default='.')
     parser.add_argument('--plan', required=True)
     parser.add_argument('--output', required=True)
-    parser.add_argument('--title', default='Photo Album')
+    parser.add_argument('--title', help='Edition-specific album title')
     parser.add_argument('--volume', default='', help='Optional outlined volume label')
-    parser.add_argument('--width', type=float, default=8.5, help='Page width in inches')
-    parser.add_argument('--height', type=float, default=11, help='Page height in inches')
-    parser.add_argument('--margin', type=float, default=0.6, help='Page margin in inches')
-    default_font = str(Path(reportlab.__file__).with_name('fonts') / 'VeraBd.ttf')
-    parser.add_argument('--heading-font', default=default_font,
-                        help='Local TrueType or OpenType font for photo labels')
-    parser.add_argument('--cover-font', default=default_font,
-                        help='Local TrueType or OpenType font for titles and section dividers')
+    parser.add_argument('--style', help='TOML design preset (relative to album root)')
+    parser.add_argument('--width', type=float, help='Override style page width in inches')
+    parser.add_argument('--height', type=float, help='Override style page height in inches')
+    parser.add_argument('--margin', type=float, help='Override style page margin in inches')
+    parser.add_argument('--language', choices=['en', 'zh-Hans'], default='en',
+                        help='Select English or Simplified Chinese text from the same plan')
+    parser.add_argument('--allow-untranslated', action='store_true',
+                        help='Use original text if its translation is missing (drafts only)')
+    parser.add_argument('--heading-font', help='Local TrueType or OpenType font for photo labels')
+    parser.add_argument('--cover-font', help='Local TrueType or OpenType font for titles and dividers')
+    parser.add_argument('--heading-font-index', type=int, default=0, help='Face index for font collections')
+    parser.add_argument('--cover-font-index', type=int, default=0, help='Face index for font collections')
     parser.add_argument('--force', action='store_true', help='Replace an existing output PDF')
     args = parser.parse_args()
     try:

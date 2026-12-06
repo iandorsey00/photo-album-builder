@@ -1,0 +1,112 @@
+# The original album standard. Copy this file to create a custom design.
+# Page dimensions are inches; other measurements (except tracking and
+# line_height) are typographic points, 72 points per inch.
+[page]
+width = 8.5
+height = 11
+margin = 0.6
+background = "#FFFFFF"
+
+[cover]
+visible = true
+size = 60
+color = "#000000"
+align = "right"
+vertical = "top"
+tracking = -0.025
+line_height = 0.95
+font = ""
+font_index = 0
+font_zh = ""
+font_zh_index = 0
+background = ""
+outline_volume = true
+volume_new_line = true
+
+[divider]
+visible = true
+size = 60
+color = "#000000"
+align = "center"
+vertical = "center"
+tracking = -0.025
+line_height = 0.95
+font = ""
+font_index = 0
+font_zh = ""
+font_zh_index = 0
+background = ""
+
+[header]
+visible = true
+size = 15
+color = "#000000"
+align = "left"
+tracking = -0.025
+line_height = 1.2
+font = ""
+font_index = 0
+font_zh = ""
+font_zh_index = 0
+outline_volume = true
+gap = 10
+
+[section]
+visible = true
+size = 12
+color = "#000000"
+align = "left"
+tracking = 0
+line_height = 1.2
+font = ""
+font_index = 0
+font_zh = ""
+font_zh_index = 0
+gap = 12
+
+[caption]
+visible = true
+size = 12
+color = "#000000"
+align = "left"
+tracking = 0
+line_height = 1.2
+font = ""
+font_index = 0
+font_zh = ""
+font_zh_index = 0
+position = "bottom"
+max_page_fraction = 0.30
+gap = 22
+
+[photo]
+rows = 1
+columns = 1
+row_gap = 24
+column_gap = 24
+align = "center"
+vertical = "center"
+fit = "contain"
+border_color = "#000000"
+border_width = 0
+min_size = 144
+resolution_warning = 200
+
+[footer]
+visible = true
+size = 12
+color = "#000000"
+align = "right"
+tracking = 0
+line_height = 1.2
+font = ""
+font_index = 0
+font_zh = ""
+font_zh_index = 0
+numbering = "photo_pages"
+rule_visible = true
+rule_color = "#000000"
+rule_width = 1
+rule_span = "page"
+rule_offset = 12
+rule_gap = 8
