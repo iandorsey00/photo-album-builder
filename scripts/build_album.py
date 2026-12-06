@@ -27,6 +27,7 @@ def resolve(root, value):
 
 
 def load_plan(root, plan):
+    root = Path(root).resolve()
     rows, orders = [], set()
     with plan.open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream)

@@ -56,8 +56,8 @@ class StyleTests(unittest.TestCase):
     def test_font_paths_and_language(self):
         style = load_style(self.style('[caption]\nfont="fonts/latin.ttf"\n'
                                       'font_index=1\nfont_zh="fonts/chinese.ttc"\nfont_zh_index=2\n'))
-        self.assertEqual(font_override(style['caption'], 'en'), (str(self.root / 'fonts/latin.ttf'), 1))
-        self.assertEqual(font_override(style['caption'], 'zh-Hans'), (str(self.root / 'fonts/chinese.ttc'), 2))
+        self.assertEqual(font_override(style['caption'], 'en'), (str((self.root / 'fonts/latin.ttf').resolve()), 1))
+        self.assertEqual(font_override(style['caption'], 'zh-Hans'), (str((self.root / 'fonts/chinese.ttc').resolve()), 2))
         self.assertEqual(font_override(style['header'], 'zh-Hans'), None)
 
     def test_invalid_settings(self):

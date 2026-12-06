@@ -88,6 +88,16 @@ class WorkflowTests(unittest.TestCase):
             import_packets(self.root, self.plan, [path])
         self.assertFalse(self.plan.exists())
 
+    def test_load_plan_resolves_album_root_alias(self):
+        self.plan.write_text('order,relative_path,include\n10,photo.png,yes\n', encoding='utf-8')
+        alias = self.root / 'album-alias'
+        try:
+            alias.symlink_to(self.root, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('Directory symlinks unavailable')
+        rows = load_plan(alias, self.plan)
+        self.assertEqual(rows[0]['_source'], self.image.resolve())
+
     def test_cjk_wrapping(self):
         text = '我们的全家福，摄于北京。'
         lines = wrap_line(text, len, 5)
