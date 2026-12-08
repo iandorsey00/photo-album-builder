@@ -306,6 +306,32 @@ both languages (e.g. a proper name), copy it into both language columns.
   --title "家庭相册"
 ```
 
+To save the build settings for an album, create an `album.toml` beside
+the plan and optional style:
+
+```toml
+title = "Family Album"
+volume = "Volume 01"
+language = "en"
+plan = "album-plan.csv"
+style = "style.toml"
+output = "Family Album Vol 1 {timestamp}.pdf"
+```
+
+Then build with:
+
+```sh
+python "$HOME/.pab/pab.py" build --config /path/to/my-album/album.toml
+```
+
+The config file's directory is the default album root. An optional `root`
+setting can specify a different root relative to the config file. The
+`{timestamp}` placeholder in the configured output expands to local time
+in `YYYY-MM-DD_HHMMSS` format. Explicit CLI flags override the corresponding
+settings. If `--config` is omitted, PAB looks for `album.toml` in the
+directory given by `--root` or the current working directory. Omit `style`
+to use the classic design.
+
 Relative plan, output, and image paths resolve from the album root. Use
 `--width`, `--height`, and `--margin` to set page dimensions in inches.
 The default is US Letter with 0.6-inch margins. Text is rendered as

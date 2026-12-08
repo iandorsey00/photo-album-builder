@@ -81,6 +81,43 @@ class StyleTests(unittest.TestCase):
         # Cover, two dividers, three photo pages.
         self.assertEqual(self.page_count(), 6)
 
+    def test_album_configuration(self):
+        self.album()
+        config = self.root / 'album.toml'
+        config.write_text('plan="plan.csv"\noutput="album-{timestamp}.pdf"\n'
+                          'title="Example Album"\nvolume="Volume 02"\n',
+                          encoding='utf-8')
+        command = [sys.executable, str(REPO / 'scripts/build_album.py'),
+                   '--config', str(config)]
+        result = subprocess.run(command, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outputs = list(self.root.glob('album-*.pdf'))
+        self.assertEqual(len(outputs), 1)
+        self.assertRegex(outputs[0].name, r'^album-\d{4}-\d{2}-\d{2}_\d{6}\.pdf$')
+        self.assertEqual(self.page_count(outputs[0].name), 6)
+        result = subprocess.run(command + ['--output', 'override.pdf'],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.page_count('override.pdf'), 6)
+        automatic = subprocess.run(
+            [sys.executable, str(REPO / 'scripts/build_album.py'),
+             '--output', 'automatic.pdf'], cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(automatic.returncode, 0, automatic.stderr)
+        self.assertEqual(self.page_count('automatic.pdf'), 6)
+        config.write_text('unknown="value"\n', encoding='utf-8')
+        result = subprocess.run(command, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unknown album configuration setting', result.stderr)
+
+    def test_incomplete_plan_row_fails(self):
+        self.album()
+        with (self.root / 'plan.csv').open('a', encoding='utf-8') as stream:
+            stream.write('99,incomplete.jpg')
+        result = self.build()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('incomplete or extra columns', result.stderr)
+        self.assertFalse((self.root / 'album.pdf').exists())
+
     def test_grid_keeps_sections_together_and_crops_only_when_requested(self):
         self.album()
         path = self.style('[cover]\nvisible=false\n[divider]\nvisible=false\n'
