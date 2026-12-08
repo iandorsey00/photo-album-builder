@@ -566,7 +566,6 @@ def apply_build_config(args):
     args.language = args.language or 'en'
 
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', help='TOML album configuration file (defaults to album.toml in the root)')

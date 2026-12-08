@@ -95,13 +95,17 @@ class StyleTests(unittest.TestCase):
         self.assertEqual(len(outputs), 1)
         self.assertRegex(outputs[0].name, r'^album-\d{4}-\d{2}-\d{2}_\d{6}\.pdf$')
         self.assertEqual(self.page_count(outputs[0].name), 6)
-        result = subprocess.run(command + ['--output', 'override.pdf'],
+        with config.open('a', encoding='utf-8') as stream:
+            stream.write('language="zh-Hans"\n')
+        result = subprocess.run(command + ['--output', 'override.pdf',
+                                           '--language', 'en', '--title', 'Override title'],
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.page_count('override.pdf'), 6)
+        self.assertIn(b'/Title (Override title Volume 02)', (self.root / 'override.pdf').read_bytes())
         automatic = subprocess.run(
             [sys.executable, str(REPO / 'scripts/build_album.py'),
-             '--output', 'automatic.pdf'], cwd=self.root, text=True, capture_output=True)
+             '--output', 'automatic.pdf', '--language', 'en'], cwd=self.root, text=True, capture_output=True)
         self.assertEqual(automatic.returncode, 0, automatic.stderr)
         self.assertEqual(self.page_count('automatic.pdf'), 6)
         config.write_text('unknown="value"\n', encoding='utf-8')
