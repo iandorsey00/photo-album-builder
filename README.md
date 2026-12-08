@@ -11,8 +11,10 @@ let you change the layout and typography without changing the publishing CSV.
 Keep **photo collection separate from publication**. Contributors should not
 need to know filenames, sorting, rotation, section names, or CSV conventions.
 
-1. **Collect:** Send contributors the bilingual [photo contribution form](intake/submit-photo.html)
-   (or host that file privately and send its link). They choose a JPEG/PNG and
+1. **Collect:** Send contributors the [English form](intake/submit-photo.en.html),
+   [Simplified Chinese form](intake/submit-photo.zh-Hans.html), or
+   [bilingual form](intake/submit-photo.html). Host the chosen file privately
+   and send its link, or send the standalone HTML file. They choose a JPEG/PNG and
    enter a description, date, and location if known, in either English or
    Simplified Chinese. They save one submission file per photo and return it
    privately to the organizer. No spreadsheet or account is required.
@@ -406,6 +408,13 @@ font_zh_index = 2
 size = 12
 line_height = 1.35
 ```
+
+Captions emphasize the date and time through the first separator by default.
+The rest of the caption uses regular type. Set `bold_date = false` in
+`[caption]` for uniform type. With custom caption font files, specify
+`date_font` (and optionally `date_font_index`, `date_font_zh`, and
+`date_font_zh_index`) for the emphasized face. If no corresponding bold
+font is available, the selected custom font is used throughout.
 
 The Chinese-specific font takes priority for `--language zh-Hans`; if
 omitted, a nonempty `font` applies to both languages. Make sure the selected

@@ -11,6 +11,8 @@
 !/scripts/import_submissions.py
 !/intake/
 !/intake/submit-photo.html
+!/intake/submit-photo.en.html
+!/intake/submit-photo.zh-Hans.html
 !/tests/
 !/tests/test_workflow.py
 !/scripts/album_style.py

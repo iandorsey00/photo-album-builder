@@ -25,7 +25,8 @@ RELEASE_FILES = (
     'scripts/build_album.py', 'scripts/album_style.py',
     'scripts/import_submissions.py', 'scripts/upgrade_album.py',
     'styles/classic.toml', 'styles/gallery.toml', 'styles/contact-sheet.toml',
-    'intake/submit-photo.html', 'examples/album-plan.example.csv',
+    'intake/submit-photo.html', 'intake/submit-photo.en.html',
+    'intake/submit-photo.zh-Hans.html', 'examples/album-plan.example.csv',
     'examples/album-plan.grid.example.csv', 'examples/generate_sample_images.py',
 )
 
