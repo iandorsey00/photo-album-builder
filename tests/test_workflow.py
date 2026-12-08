@@ -9,7 +9,7 @@ import unittest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from build_album import load_plan, localized_rows, wrap_line
+from build_album import caption_date_prefix, caption_text, load_plan, localized_rows, wrap_line
 from import_submissions import import_packets
 
 
@@ -97,6 +97,17 @@ class WorkflowTests(unittest.TestCase):
             self.skipTest('Directory symlinks unavailable')
         rows = load_plan(alias, self.plan)
         self.assertEqual(rows[0]['_source'], self.image.resolve())
+
+    def test_caption_date_emphasis(self):
+        row = {'date_label': '1985-06', 'time_label': '14:30',
+               'location_label': 'Park', 'caption': 'Picnic'}
+        self.assertEqual(caption_date_prefix(row, 'en'), '1985-06 14:30.')
+        self.assertEqual(caption_text(row, 'en'), '1985-06 14:30. Park. Picnic.')
+        self.assertEqual(caption_date_prefix({'location_label': 'Park'}, 'en'), '')
+        self.assertEqual(caption_date_prefix({'date_label': '1985年'}, 'zh-Hans'), '1985年。')
+        lines = wrap_line('wide words again', len, 9,
+                          measure_at=lambda text, offset: len(text) + max(0, min(len(text), 4-offset)))
+        self.assertEqual(lines, ['wide', 'words', 'again'])
 
     def test_cjk_wrapping(self):
         text = '我们的全家福，摄于北京。'

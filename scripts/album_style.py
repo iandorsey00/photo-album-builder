@@ -12,7 +12,7 @@ except ModuleNotFoundError:  # Python 3.10
 
 CLASSIC = Path(__file__).resolve().parents[1] / 'styles' / 'classic.toml'
 TEXT_ROLES = ('cover', 'divider', 'header', 'section', 'caption', 'footer')
-FONT_FIELDS = ('font', 'font_zh')
+FONT_FIELDS = ('font', 'font_zh', 'date_font', 'date_font_zh')
 
 
 def read_toml(path):
@@ -24,7 +24,7 @@ def _validate_value(section, key, value, default):
     name = f'[{section}].{key}'
     if type(default) is bool:
         valid = type(value) is bool
-    elif key in ('rows', 'columns', 'font_index', 'font_zh_index'):
+    elif key in ('rows', 'columns', 'font_index', 'font_zh_index', 'date_font_index', 'date_font_zh_index'):
         valid = type(value) is int
     elif type(default) in (int, float):
         valid = type(value) in (int, float) and isfinite(value)
@@ -51,6 +51,7 @@ def _validate_value(section, key, value, default):
         'size': (4, 144), 'tracking': (-0.15, 1), 'line_height': (0.8, 4),
         'rows': (1, 4), 'columns': (1, 4),
         'font_index': (0, 100), 'font_zh_index': (0, 100),
+        'date_font_index': (0, 100), 'date_font_zh_index': (0, 100),
         'margin': (0.1, 8), 'width': (4, 24), 'height': (4, 24),
         'min_size': (12, 1000), 'resolution_warning': (0, 1000),
         'max_page_fraction': (0.05, 1),
@@ -98,10 +99,10 @@ def load_style(path=None, *, width=None, height=None, margin=None):
     return style
 
 
-def font_override(role, language):
+def font_override(role, language, *, prefix=''):
     """Return an optional language-specific font path and collection index."""
-    if language == 'zh-Hans' and role['font_zh']:
-        return role['font_zh'], role['font_zh_index']
-    if role['font']:
-        return role['font'], role['font_index']
+    if language == 'zh-Hans' and role[prefix + 'font_zh']:
+        return role[prefix + 'font_zh'], role[prefix + 'font_zh_index']
+    if role[prefix + 'font']:
+        return role[prefix + 'font'], role[prefix + 'font_index']
     return None

@@ -11,8 +11,10 @@ let you change the layout and typography without changing the publishing CSV.
 Keep **photo collection separate from publication**. Contributors should not
 need to know filenames, sorting, rotation, section names, or CSV conventions.
 
-1. **Collect:** Send contributors the bilingual [photo contribution form](intake/submit-photo.html)
-   (or host that file privately and send its link). They choose a JPEG/PNG and
+1. **Collect:** Send contributors the [English form](intake/submit-photo.en.html),
+   [Simplified Chinese form](intake/submit-photo.zh-Hans.html), or
+   [bilingual form](intake/submit-photo.html). Host the chosen file privately
+   and send its link, or send the standalone HTML file. They choose a JPEG/PNG and
    enter a description, date, and location if known, in either English or
    Simplified Chinese. They save one submission file per photo and return it
    privately to the organizer. No spreadsheet or account is required.
@@ -304,6 +306,32 @@ both languages (e.g. a proper name), copy it into both language columns.
   --title "家庭相册"
 ```
 
+To save the build settings for an album, create an `album.toml` beside
+the plan and optional style:
+
+```toml
+title = "Family Album"
+volume = "Volume 01"
+language = "en"
+plan = "album-plan.csv"
+style = "style.toml"
+output = "Family Album Vol 1 {timestamp}.pdf"
+```
+
+Then build with:
+
+```sh
+python "$HOME/.pab/pab.py" build --config /path/to/my-album/album.toml
+```
+
+The config file's directory is the default album root. An optional `root`
+setting can specify a different root relative to the config file. The
+`{timestamp}` placeholder in the configured output expands to local time
+in `YYYY-MM-DD_HHMMSS` format. Explicit CLI flags override the corresponding
+settings. If `--config` is omitted, PAB looks for `album.toml` in the
+directory given by `--root` or the current working directory. Omit `style`
+to use the classic design.
+
 Relative plan, output, and image paths resolve from the album root. Use
 `--width`, `--height`, and `--margin` to set page dimensions in inches.
 The default is US Letter with 0.6-inch margins. Text is rendered as
@@ -406,6 +434,13 @@ font_zh_index = 2
 size = 12
 line_height = 1.35
 ```
+
+Captions emphasize the date and time through the first separator by default.
+The rest of the caption uses regular type. Set `bold_date = false` in
+`[caption]` for uniform type. With custom caption font files, specify
+`date_font` (and optionally `date_font_index`, `date_font_zh`, and
+`date_font_zh_index`) for the emphasized face. If no corresponding bold
+font is available, the selected custom font is used throughout.
 
 The Chinese-specific font takes priority for `--language zh-Hans`; if
 omitted, a nonempty `font` applies to both languages. Make sure the selected

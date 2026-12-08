@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contribute a photo</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f4f1eb; color: #282d29; font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 640px; margin: 2rem auto; padding: 2rem; background: white; border-radius: 14px; }
+h1 { font-size: 1.7rem; margin: 0; }
+p { margin: .7rem 0 1.2rem; }
+label { display: block; font-weight: 600; margin-top: 1.25rem; }
+small { display: block; color: #52605a; font-weight: 400; }
+input, textarea, select, button { font: inherit; }
+input:not([type=file]), textarea, select { width: 100%; padding: .65rem; border: 1px solid #aeb9b2; border-radius: 6px; margin-top: .3rem; }
+input[type=file] { max-width: 100%; margin-top: .6rem; }
+textarea { min-height: 100px; resize: vertical; }
+button { background: #315c4d; color: white; border: 0; border-radius: 6px; padding: .75rem 1.25rem; margin-top: 1.5rem; cursor: pointer; font-weight: 650; }
+button:disabled { opacity: .6; cursor: wait; }
+#status { white-space: pre-line; color: #315c4d; }
+@media (max-width: 680px) { main { margin: 0; padding: 1.25rem; border-radius: 0; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Contribute a photo</h1>
+<p>Help us create a photo album. Fill in what you remember; leave unknown details blank.</p>
+<form id="submission">
+<label for="photo">Photo <small>Required · Original-quality JPEG or PNG, up to 25 MB</small></label>
+<input type="file" id="photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required>
+<label for="caption">Description <small>Who or what is in the photo? Is there a story you remember?</small></label>
+<textarea id="caption" maxlength="1500"></textarea>
+<label for="date">Date, if known <small>e.g. 1985, 1985-06, 1985-06-17, or circa 1985</small></label>
+<input id="date" type="text" maxlength="200">
+<label for="location">Location, if known</label>
+<input id="location" type="text" maxlength="300">
+<p><small>Please share only photos you have permission to contribute. This page works offline and prepares a file for you to send privately to the album organizer.</small></p>
+<button id="download" type="submit">Save submission file</button>
+<p id="status" role="status" aria-live="polite"></p>
+</form>
+</main>
+<script>
+const get = id => document.getElementById(id);
+get('submission').addEventListener('submit', async event => {
+  event.preventDefault();
+  const file = get('photo').files[0];
+  if (!file) return;
+  if (!/\.(jpe?g|png)$/i.test(file.name) || file.size > 25 * 1024 * 1024 || !file.size) {
+    get('status').textContent = "Choose a nonempty JPEG or PNG under 25 MB.";
+    return;
+  }
+  get('download').disabled = true;
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const packet = {
+      version: 1, language: "en",
+      caption: get('caption').value.trim(), date_label: get('date').value.trim(),
+      location_label: get('location').value.trim(),
+      photo_name: file.name, photo_base64: dataUrl.split(',')[1]
+    };
+    const blob = new Blob([JSON.stringify(packet)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file.name.replace(/\.[^.]+$/, '') + '.album-submission.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    get('status').textContent = "File saved. Send it privately to the album organizer. To submit another photo, change the photo and its details, then save again.";
+  } catch (error) {
+    get('status').textContent = "Could not save the file. Please try again.";
+  } finally { get('download').disabled = false; }
+});
+</script>
+</body>
+</html>

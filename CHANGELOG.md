@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1] - 2026-12-08
+
+### Added
+
+- Standalone offline English and Simplified Chinese contribution forms that generate the same submission format as the existing bilingual form.
+- Caption date and time emphasis, with configurable fonts for the date and remaining text in TOML styles.
+- Per-album TOML build defaults, command-line overrides, automatic configuration discovery, and timestamped output names.
+
+### Changed
+
+- Default photo captions use bold date and time text, with regular weight for locations and descriptions. Captions with no date or time use regular weight throughout.
+- Versioned installations include all three contribution forms.
+- Incomplete CSV rows fail with a diagnostic instead of being silently skipped.
+
 ## [0.1.0] - 2026-12-06
 
 First versioned release of Photo Album Builder.

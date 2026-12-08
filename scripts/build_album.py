@@ -2,6 +2,7 @@
 """Build photographic albums from a CSV and optional TOML design preset."""
 import argparse
 import csv
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from itertools import groupby
@@ -18,7 +19,7 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from album_style import load_style, font_override
+from album_style import load_style, font_override, read_toml
 
 
 def resolve(root, value):
@@ -35,8 +36,8 @@ def load_plan(root, plan):
         if not required <= set(reader.fieldnames or []):
             raise ValueError('CSV needs order, relative_path, and include columns.')
         for number, raw in enumerate(reader, 2):
-            if None in raw:
-                raise ValueError(f'CSV row {number}: extra columns; quote text containing commas.')
+            if None in raw or None in raw.values():
+                raise ValueError(f'CSV row {number}: incomplete or extra columns; check the row and quote text containing commas.')
             row = {k: (v or '').strip() for k, v in raw.items()}
             selected = row['include'].lower()
             if selected in {'', 'no', 'false', '0'}:
@@ -115,7 +116,7 @@ def is_cjk(char):
             and not char.isspace())
 
 
-def wrap_line(line, measure, max_width):
+def wrap_line(line, measure, max_width, *, measure_at=None):
     """Wrap on spaces or CJK character boundaries, preserving Latin words."""
     # Tokenize wide characters individually but keep opening/closing punctuation
     # with the adjacent text as far as possible.
@@ -142,21 +143,28 @@ def wrap_line(line, measure, max_width):
             grouped.append(unit)
     lines = []
     current = ''
+    consumed = line_start = 0
+    measure_at = measure_at or (lambda text, start: measure(text))
     for unit in grouped:
-        candidate = (current + unit).lstrip()
-        if current.strip() and measure(candidate.rstrip()) > max_width:
+        combined = current + unit
+        candidate = combined.lstrip()
+        start = line_start + len(combined) - len(candidate)
+        if current.strip() and measure_at(candidate.rstrip(), start) > max_width:
             lines.append(current.rstrip())
             candidate = unit.lstrip()
-        if measure(candidate.rstrip()) > max_width:
+            start = consumed + len(unit) - len(candidate)
+        if measure_at(candidate.rstrip(), start) > max_width:
             raise ValueError(f'Text does not fit on the page: {unit}')
         current = candidate
+        line_start = start
+        consumed += len(unit)
     lines.append(current.rstrip())
     return lines
 
 
-def default_font_for(language):
+def default_font_for(language, *, bold=True):
     if language == 'en':
-        return str(Path(reportlab.__file__).with_name('fonts') / 'VeraBd.ttf'), 0
+        return str(Path(reportlab.__file__).with_name('fonts') / ('VeraBd.ttf' if bold else 'Vera.ttf')), 0
     candidates = [
         (Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'), 2),
         (Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'), 2),
@@ -164,6 +172,8 @@ def default_font_for(language):
         (Path.home() / '.local/share/fonts/NotoSansSC-Regular.ttf', 0),
         (Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts/msyh.ttc', 0),
     ]
+    if not bold:
+        candidates[0], candidates[1] = candidates[1], candidates[0]
     for path, index in candidates:
         if path.is_file():
             return str(path), index
@@ -220,6 +230,67 @@ def make_paragraph(text, size, color, width, font_path, align='left', tracking=0
         pdf.drawImage(ImageReader(graphic), x, y, width=pixel_width / scale, height=height)
 
     return draw, height
+
+
+def make_caption_paragraph(text, prefix, settings, width, body_font, date_font, background):
+    """Render two font faces on a common baseline with font-aware word wrapping."""
+    scale = 8
+    size = settings['size'] * scale
+    regular = ImageFont.truetype(body_font[0], round(size), index=body_font[1])
+    bold = ImageFont.truetype(date_font[0], round(size), index=date_font[1])
+    pixel_width = int(width * scale)
+    leading = round(size * settings['line_height'])
+    tracking = settings['tracking'] * size
+    text = '\n'.join(' '.join(line.split()) for line in text.split('\n'))
+    prefix_length = len('\n'.join(' '.join(line.split()) for line in prefix.split('\n')))
+
+    def runs(line, offset):
+        split = max(0, min(len(line), prefix_length - offset))
+        return [(value, face) for value, face in
+                ((line[:split], bold), (line[split:], regular)) if value]
+
+    def measure(line, offset):
+        return sum(face.getlength(value) for value, face in runs(line, offset)) + max(0, len(line) - 1) * tracking
+
+    lines = []
+    offset = 0
+    for paragraph in text.split('\n'):
+        wrapped = wrap_line(paragraph, regular.getlength, pixel_width,
+                            measure_at=lambda line, start: measure(line, offset + start))
+        cursor = 0
+        for line in wrapped:
+            start = paragraph.index(line, cursor)
+            lines.append((line, offset + start))
+            cursor = start + len(line)
+        offset += len(paragraph) + 1
+    height = len(lines) * leading / scale
+
+    def draw(pdf, x, y):
+        graphic = Image.new('RGB', (pixel_width, len(lines) * leading), background)
+        painter = ImageDraw.Draw(graphic)
+        ascent = max(regular.getmetrics()[0], bold.getmetrics()[0])
+        descent = max(regular.getmetrics()[1], bold.getmetrics()[1])
+        for index, (line, offset) in enumerate(lines):
+            position = horizontal_offset(pixel_width - measure(line, offset), settings['align'])
+            baseline = index * leading + (leading - ascent - descent) / 2 + ascent
+            for value, face in runs(line, offset):
+                if tracking:
+                    for char_index, char in enumerate(value):
+                        advance = face.getlength(value[:char_index + 1]) - face.getlength(char)
+                        painter.text((position + advance + char_index * tracking, baseline),
+                                     char, font=face, fill=settings['color'], anchor='ls')
+                else:
+                    painter.text((position, baseline), value, font=face,
+                                 fill=settings['color'], anchor='ls')
+                position += face.getlength(value) + len(value) * tracking
+        pdf.drawImage(ImageReader(graphic), x, y, width=pixel_width / scale, height=height)
+
+    return draw, height
+
+
+def caption_date_prefix(row, language):
+    value = ' '.join(filter(None, [row.get('date_label'), row.get('time_label')])).strip().rstrip('.。')
+    return value + ('。' if language == 'zh-Hans' else '.') if value else ''
 
 
 def caption_text(row, language):
@@ -322,13 +393,19 @@ def build(args):
         filter(None, (args.title, volume)))
     background = page['background']
 
-    def paragraph(role, text, available_width, *, bg=background, outline=''):
+    def paragraph(role, text, available_width, *, bg=background, outline='', date_prefix=''):
         settings = style[role]
         if role in ('cover', 'divider', 'header'):
             cli_font, cli_index = args.cover_font, args.cover_font_index
         else:
             cli_font, cli_index = args.heading_font, args.heading_font_index
         selected_font = (cli_font, cli_index) if cli_font else font_override(settings, args.language)
+        if role == 'caption' and settings['bold_date']:
+            body_font = selected_font or default_font_for(font_language, bold=False)
+            date_font = font_override(settings, args.language, prefix='date_')
+            date_font = date_font or (selected_font or default_font_for(font_language))
+            return make_caption_paragraph(text, date_prefix, settings, available_width,
+                                          body_font, date_font, bg)
         font_path, font_index = selected_font or default_font_for(font_language)
         return make_paragraph(text, settings['size'], settings['color'], available_width,
                               font_path, align=settings['align'], tracking=settings['tracking'],
@@ -408,7 +485,7 @@ def build(args):
                     cell_top = top - r * (cell_height + photo['row_gap'])
                     cell_bottom = cell_top - cell_height
                     label = caption_text(row, args.language) if caption['visible'] else ''
-                    label_p, text_h = paragraph('caption', label, cell_width) if label else (None, 0)
+                    label_p, text_h = paragraph('caption', label, cell_width, date_prefix=caption_date_prefix(row, args.language)) if label else (None, 0)
                     gap = caption['gap'] if caption['visible'] else 0
                     image_h = cell_height - text_h - gap
                     if min(cell_width, image_h) < photo['min_size'] or text_h > page_h * caption['max_page_fraction']:
@@ -453,18 +530,55 @@ def build(args):
         print(f'Warning: {warning}', file=sys.stderr)
     print(f'Created {output} ({page_count} pages)')
 
+def load_build_config(path):
+    """Read album-specific build options and resolve the default album root."""
+    path = Path(path).expanduser().resolve()
+    settings = read_toml(path)
+    allowed = {'root', 'plan', 'output', 'title', 'volume', 'style', 'language'}
+    for key, value in settings.items():
+        if key not in allowed:
+            raise ValueError(f'Unknown album configuration setting: {key}')
+        if not isinstance(value, str):
+            raise ValueError(f'Album configuration {key} must be a string.')
+        if key in {'root', 'plan', 'output', 'style'} and not value.strip():
+            raise ValueError(f'Album configuration {key} must not be empty.')
+    if settings.get('language', 'en') not in {'en', 'zh-Hans'}:
+        raise ValueError('Album configuration language must be en or zh-Hans.')
+    settings['root'] = str(resolve(path.parent, settings.get('root', '.')))
+    return settings
+
+
+def apply_build_config(args):
+    config = args.config
+    if not config:
+        candidate = Path(args.root or '.').expanduser() / 'album.toml'
+        if candidate.is_file():
+            config = candidate
+    defaults = load_build_config(config) if config else {}
+    if 'output' in defaults:
+        defaults['output'] = defaults['output'].replace(
+            '{timestamp}', datetime.now().strftime('%Y-%m-%d_%H%M%S'))
+    for key in ('root', 'plan', 'output', 'title', 'volume', 'style', 'language'):
+        if getattr(args, key) is None:
+            setattr(args, key, defaults.get(key))
+    args.root = args.root or '.'
+    args.volume = args.volume or ''
+    args.language = args.language or 'en'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', default='.')
-    parser.add_argument('--plan', required=True)
-    parser.add_argument('--output', required=True)
+    parser.add_argument('--config', help='TOML album configuration file (defaults to album.toml in the root)')
+    parser.add_argument('--root', help='Album root (defaults to the config directory or working directory)')
+    parser.add_argument('--plan', help='CSV album plan')
+    parser.add_argument('--output', help='Output PDF')
     parser.add_argument('--title', help='Edition-specific album title')
-    parser.add_argument('--volume', default='', help='Optional outlined volume label')
+    parser.add_argument('--volume', help='Optional outlined volume label')
     parser.add_argument('--style', help='TOML design preset (relative to album root)')
     parser.add_argument('--width', type=float, help='Override style page width in inches')
     parser.add_argument('--height', type=float, help='Override style page height in inches')
     parser.add_argument('--margin', type=float, help='Override style page margin in inches')
-    parser.add_argument('--language', choices=['en', 'zh-Hans'], default='en',
+    parser.add_argument('--language', choices=['en', 'zh-Hans'],
                         help='Select English or Simplified Chinese text from the same plan')
     parser.add_argument('--allow-untranslated', action='store_true',
                         help='Use original text if its translation is missing (drafts only)')
@@ -475,6 +589,9 @@ def main():
     parser.add_argument('--force', action='store_true', help='Replace an existing output PDF')
     args = parser.parse_args()
     try:
+        apply_build_config(args)
+        if not args.plan or not args.output:
+            parser.error('--plan and --output are required, either directly or in --config.')
         build(args)
     except Exception as error:
         parser.exit(1, f'Error: {error}\n')
