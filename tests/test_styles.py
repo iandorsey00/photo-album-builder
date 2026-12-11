@@ -44,6 +44,7 @@ class StyleTests(unittest.TestCase):
 
     def test_classic_and_partial_style(self):
         classic = load_style()
+        self.assertEqual(classic['footer']['numbering'], 'all_pages')
         self.assertEqual(classic, load_style(CLASSIC))
         path = self.style('[page]\nwidth=11\nbackground="#EEEEDD"\n[caption]\nsize=9.5\n')
         style = load_style(path, width=10)

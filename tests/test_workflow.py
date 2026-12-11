@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 from PIL import Image
 
@@ -86,6 +87,48 @@ class WorkflowTests(unittest.TestCase):
         path = self.packet('bad.album-submission.json', photo_base64='not an image')
         with self.assertRaises(ValueError):
             import_packets(self.root, self.plan, [path])
+        self.assertFalse(self.plan.exists())
+
+    def test_batch_validates_all_photos_before_importing(self):
+        valid = json.loads(self.packet('valid.album-submission.json').read_text())
+        invalid = dict(valid, photo_base64='invalid')
+        batch = self.root / 'batch.album-submission.json'
+        batch.write_text(json.dumps({'version': 2, 'submissions': [valid, invalid]}),
+                         encoding='utf-8')
+        with self.assertRaises(ValueError):
+            import_packets(self.root, self.plan, [batch])
+        self.assertFalse(self.plan.exists())
+        self.assertFalse((self.root / 'images/submissions').exists())
+        batch.write_text(json.dumps({'version': 2, 'submissions': [
+            valid, dict(valid, caption='Another description')]}), encoding='utf-8')
+        import_packets(self.root, self.plan, [batch, batch])
+        rows = self.read_rows()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([r['include'] for r in rows], ['no', 'no'])
+        self.assertEqual(rows[1]['caption'], 'Another description')
+
+    def test_zip_preserves_images_and_legacy_deduplication(self):
+        legacy = self.packet('legacy.album-submission.json')
+        item = json.loads(legacy.read_text())
+        item.pop('photo_base64')
+        item['photo_path'] = 'photos/001.png'
+        archive = self.root / 'photos.album-submission.zip'
+        with ZipFile(archive, 'w') as bundle:
+            bundle.writestr('manifest.json', json.dumps({'version': 3, 'submissions': [item]}))
+            bundle.writestr(item['photo_path'], self.image.read_bytes())
+        import_packets(self.root, self.plan, [archive, legacy])
+        rows = self.read_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['include'], 'no')
+        self.assertEqual((self.root / rows[0]['relative_path']).read_bytes(), self.image.read_bytes())
+
+    def test_zip_requires_every_declared_photo(self):
+        archive = self.root / 'incomplete.album-submission.zip'
+        item = {'version': 1, 'language': 'en', 'photo_path': 'photos/001.png'}
+        with ZipFile(archive, 'w') as bundle:
+            bundle.writestr('manifest.json', json.dumps({'version': 3, 'submissions': [item]}))
+        with self.assertRaises(ValueError):
+            import_packets(self.root, self.plan, [archive])
         self.assertFalse(self.plan.exists())
 
     def test_load_plan_resolves_album_root_alias(self):

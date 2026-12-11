@@ -23,7 +23,11 @@
 !/VERSION
 !/pab.py
 !/scripts/upgrade_album.py
+!/scripts/runner.py
+!/scripts/generate_intake_forms.py
 !/tests/test_upgrade.py
+!/tests/test_runner.py
+!/tests/export_intake_zip.js
 !/CHANGELOG.md
 !/.github/
 !/.github/workflows/
