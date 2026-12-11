@@ -14,11 +14,12 @@ need to know filenames, sorting, rotation, section names, or CSV conventions.
 1. **Collect:** Send contributors the [English form](intake/submit-photo.en.html),
    [Simplified Chinese form](intake/submit-photo.zh-Hans.html), or
    [bilingual form](intake/submit-photo.html). Host the chosen file privately
-   and send its link, or send the standalone HTML file. They choose a JPEG/PNG and
-   enter a description, date, and location if known, in either English or
-   Simplified Chinese. They save one submission file per photo and return it
-   privately to the organizer. No spreadsheet or account is required.
-2. **Import:** Put returned `.album-submission.json` files into a private
+   and send its link, or send the standalone HTML file. They drag and drop
+   several JPEG/PNG photos or choose them from a file picker, then enter a
+   description, date, and location for each photo, if known. They save one
+   submission ZIP for the batch and return it privately to the organizer.
+   No spreadsheet or account is required.
+2. **Import:** Put returned `.album-submission.zip` (or earlier `.album-submission.json`) files into a private
    submissions folder. Run the importer below to copy the original photos into
    the album's image folder and append metadata to the master CSV.
 3. **Review:** Open the master CSV in a spreadsheet editor, check the original
@@ -27,7 +28,7 @@ need to know filenames, sorting, rotation, section names, or CSV conventions.
 4. **Publish:** Build the English and/or Simplified Chinese PDF from that same
    CSV. There is no need to duplicate the image folder or maintain two plans.
 
-The form works offline and does **not** send information to a server. Contributors
+Each ZIP contains the original JPEG/PNG files in `photos/` and a `manifest.json` with the metadata for each photo. The form works offline and does **not** send information to a server. Contributors
 must return the saved file. For large-scale solicitation, a private hosted form
 with direct photo uploads and spreadsheet export may be more convenient; choose
 a service your contributors can access, and use the same four questions (photo,
@@ -38,16 +39,16 @@ the included form's submission files.
 ### Suggested invitation
 
 > We're putting together a photo album and would love your contributions.
-> Please open the photo contribution form and choose a photo. Add a short
-> description, the date (even an approximate year is fine), and location if
-> known. Leave anything uncertain blank. Save the submission file and send it
-> back to us privately. You can repeat for as many photos as you like. Please
+> Please open the photo contribution form and choose or drop your photos.
+> Add a short description, the date (even an approximate year is fine), and
+> location for each photo if known. Leave anything uncertain blank. Save the
+> submission file and send it back to us privately. Please
 > send original-quality images you have permission to share.
 
-> 我们正在制作一本相册，诚邀您提供照片。请打开照片提交表，选择一张照片，
+> 我们正在制作一本相册，诚邀您提供照片。请打开照片提交表，选择或拖放照片，
 > 并填写简短说明、拍摄日期（大致年份也可以）及拍摄地点（如知道）。
 > 不清楚的信息可以留空。保存提交文件后，请私下发送给我们。
-> 如有多张照片，可以重复提交。请提供您有权分享的原始清晰照片。
+> 每张照片都可以填写各自的信息，一次保存为一个提交文件。请提供您有权分享的原始清晰照片。
 
 ## Setup and example
 
@@ -233,7 +234,9 @@ the returned submission files. From the repository root:
   --root /path/to/my-album --plan album-plan.csv /path/to/returned-submissions
 ```
 
-You can pass individual submission files or one or more directories. If the
+You can pass single-photo or batch submission files, or one or more directories.
+The importer accepts submission ZIPs and both earlier JSON formats (single-photo and batch). The forms support up to 100 JPEG/PNG photos, 25 MB per photo and
+90 MB of original photos per batch. If the
 plan does not exist, the importer creates it; otherwise it preserves existing
 rows and columns and adds missing standard columns. It uses the original
 image bytes (not compressed previews) and stores them under
@@ -460,8 +463,9 @@ style's dimensions. CLI font paths remain relative to the working directory.
 - `[photo].min_size` specifies the minimum frame width and height in points.
   `resolution_warning` specifies the pixels-per-inch warning threshold
   (0 disables the warning). Use smaller fonts or a larger page for dense grids.
-- `[footer].numbering = "photo_pages"` counts only pages with photos.
-  `"all_pages"` uses the PDF page position including covers and dividers.
+- `[footer].numbering = "all_pages"` (the default) uses the actual PDF page
+  position, counting the cover and section dividers. Numbers appear on photo
+  pages only. Choose `"photo_pages"` to count only pages containing photos.
   The number and rule can be hidden independently. `rule_span = "page"`
   extends the line to both page edges; `"content"` limits it to the margins.
 - Unknown settings, invalid values and layouts that leave too little room
@@ -476,6 +480,41 @@ and re-encodes images without copying their EXIF metadata into the PDF. Review
 visible photos and labels before sharing any generated album.
 
 ## Tests
+
+### Interactive test runner
+
+From the source checkout, install the dependencies and launch a disposable
+local browser workspace:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/runner.py --open
+```
+
+If you launch with `python3 scripts/runner.py --open` and the system
+interpreter is missing dependencies, the runner uses the repository's
+`.venv` when available.
+
+Open [http://127.0.0.1:8766](http://127.0.0.1:8766) if the browser does not
+open automatically. Use `--port 8767` if port 8766 is busy. Select a style
+and edition to build and preview an example PDF, open the contribution forms,
+or run the automated test suite from the same screen. To exercise intake,
+download synthetic images, open an English, Simplified Chinese, or bilingual
+form, drop or choose one or more photos, save the submission ZIP, and choose the saved file under **Import
+submission**. The runner uses the real importer and displays the queued
+metadata and review status, with a downloadable test CSV or a ZIP containing the CSV and imported original photos. Reimporting the
+same packet tests duplicate detection. Select photos in the intake queue and click **Publish selected photos** to save
+the review and build those photos in the selected language and style. To save
+the selection for later, use **Save review without publishing**. The intake queue is separate from
+the example build plans. The runner creates its
+own temporary album using the synthetic example photos and removes it when
+stopped with Ctrl+C. The Chinese edition uses the same font requirements as
+the regular builder. If Poppler's optional `pdftoppm` is available, the
+runner also renders page previews as images. Otherwise, it uses the
+browser's PDF viewer. The runner listens only on the local machine.
+
+### Automated tests
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -v

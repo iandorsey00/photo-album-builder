@@ -7,19 +7,28 @@
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; background: #f4f1eb; color: #282d29; font: 16px/1.5 system-ui, sans-serif; }
-main { max-width: 640px; margin: 2rem auto; padding: 2rem; background: white; border-radius: 14px; }
-h1 { font-size: 1.7rem; margin: 0; }
+main { max-width: 880px; margin: 2rem auto; padding: 2rem; background: white; border-radius: 14px; }
+h1 { font-size: 1.9rem; margin: 0; }
 p { margin: .7rem 0 1.2rem; }
-label { display: block; font-weight: 600; margin-top: 1.25rem; }
+label { display: block; font-weight: 600; margin-top: .7rem; }
 small { display: block; color: #52605a; font-weight: 400; }
 input, textarea, select, button { font: inherit; }
 input:not([type=file]), textarea, select { width: 100%; padding: .65rem; border: 1px solid #aeb9b2; border-radius: 6px; margin-top: .3rem; }
-input[type=file] { max-width: 100%; margin-top: .6rem; }
-textarea { min-height: 100px; resize: vertical; }
-button { background: #315c4d; color: white; border: 0; border-radius: 6px; padding: .75rem 1.25rem; margin-top: 1.5rem; cursor: pointer; font-weight: 650; }
-button:disabled { opacity: .6; cursor: wait; }
+input[type=file] { max-width: 100%; margin-top: .65rem; }
+textarea { min-height: 90px; resize: vertical; }
+button { background: #315c4d; color: white; border: 0; border-radius: 6px; padding: .75rem 1.25rem; cursor: pointer; font-weight: 650; }
+button:disabled { opacity: .6; cursor: default; }
+.drop-zone { border: 2px dashed #aeb9b2; border-radius: 10px; text-align: center; padding: 1.5rem; background: #f8faf8; }
+.drop-zone.dragging { border-color: #315c4d; background: #e5eee8; }
+.cards { display: grid; gap: 1rem; margin: 1.25rem 0; }
+article { padding: 1rem; border: 1px solid #d8dfd9; border-radius: 9px; display: grid; grid-template-columns: 160px 1fr; gap: 1rem; }
+.photo { min-width: 0; }
+.photo img { width: 100%; max-height: 180px; object-fit: contain; border-radius: 5px; background: #f4f1eb; }
+.filename { overflow-wrap: anywhere; font-size: .85rem; margin: .5rem 0; }
+.remove { background: transparent; color: #315c4d; border: 1px solid #aeb9b2; font-size: .85rem; padding: .4rem .7rem; }
 #status { white-space: pre-line; color: #315c4d; }
-@media (max-width: 680px) { main { margin: 0; padding: 1.25rem; border-radius: 0; } }
+#count { font-weight: 600; }
+@media (max-width: 680px) { main { margin: 0; padding: 1.25rem; border-radius: 0; } article { grid-template-columns: 1fr; } .photo img { max-height: 220px; } }
 </style>
 </head>
 <body>
@@ -27,57 +36,184 @@ button:disabled { opacity: .6; cursor: wait; }
 <h1>提交照片</h1>
 <p>欢迎为相册提供照片。请填写您记得的信息，不清楚的内容可以留空。</p>
 <form id="submission">
-<label for="photo">照片 <small>必填 · 原始画质 JPEG 或 PNG，不超过 25 MB</small></label>
-<input type="file" id="photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required>
-<label for="caption">照片说明 <small>照片中有哪些人物、事物？您记得哪些相关的故事？</small></label>
-<textarea id="caption" maxlength="1500"></textarea>
-<label for="date">拍摄日期（如知道） <small>例如：1985、1985-06、1985-06-17 或约1985年</small></label>
-<input id="date" type="text" maxlength="200">
-<label for="location">拍摄地点（如知道）</label>
-<input id="location" type="text" maxlength="300">
-<p><small>请仅提交您有权分享的照片。本页可离线使用，会生成文件供您私下发送给相册整理者。</small></p>
-<button id="download" type="submit">保存提交文件</button>
+
+<div class="drop-zone" id="drop-zone">
+<strong>将照片拖放到此处</strong>
+<small>JPEG 或 PNG · 每张不超过 25 MB，每批不超过 90 MB，最多 100 张</small>
+<label for="photo">选择照片</label>
+<input type="file" id="photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple>
+</div>
+<p id="count" aria-live="polite"></p>
+<div class="cards" id="cards"></div>
+<template id="photo-card">
+<article>
+<div class="photo"><img alt=""><p class="filename"></p><button class="remove" type="button">移除照片</button></div>
+<div>
+<label>拍摄日期（如知道） <small>例如：1985、1985-06、1985-06-17 或约1985年</small><input class="date" type="text" maxlength="200"></label>
+<label>拍摄地点（如知道） <input class="location" type="text" maxlength="300"></label>
+<label>照片说明 <textarea class="caption" maxlength="1500"></textarea></label>
+</div>
+</article>
+</template>
+<p><small>请仅提交您有权分享的照片。本页可离线使用，会生成包含原始照片和相关信息的 ZIP 文件。</small></p>
+<button id="download" type="submit" disabled>保存提交 ZIP 文件</button>
 <p id="status" role="status" aria-live="polite"></p>
 </form>
 </main>
 <script>
+const text = {"skipped": "部分文件已跳过。请选择符合大小和批次数量限制的非空 JPEG 或 PNG 照片。", "success": "提交 ZIP 文件已保存。请私下发送给相册整理者。", "error": "无法保存提交文件，请重试。", "selected": "已选择的照片"};
 const get = id => document.getElementById(id);
+const items = [];
+const maxPhotoBytes = 26214400;
+const maxTotalBytes = 94371840;
+const maxPhotos = 100;
+let busy = false;
+function updateCount() {
+  get('count').textContent = text.selected + ': ' + items.length;
+  get('download').disabled = busy || items.length === 0;
+}
+function addFiles(files) {
+  if (busy) return;
+  let skipped = false;
+  let total = items.reduce((sum, item) => sum + item.file.size, 0);
+  for (const file of files) {
+    if (!/\.(jpe?g|png)$/i.test(file.name) || !file.size || file.size > maxPhotoBytes ||
+        items.length >= maxPhotos || total + file.size > maxTotalBytes) {
+      skipped = true;
+      continue;
+    }
+    const card = get('photo-card').content.firstElementChild.cloneNode(true);
+    const preview = URL.createObjectURL(file);
+    card.querySelector('img').src = preview;
+    card.querySelector('img').alt = file.name;
+    card.querySelector('.filename').textContent = file.name;
+    const item = {file, card, preview};
+    card.querySelector('.remove').addEventListener('click', () => {
+      if (busy) return;
+      items.splice(items.indexOf(item), 1);
+      URL.revokeObjectURL(preview);
+      card.remove();
+      updateCount();
+    });
+    get('cards').appendChild(card);
+    items.push(item);
+    total += file.size;
+  }
+  get('status').textContent = skipped ? text.skipped : '';
+  updateCount();
+}
+get('photo').addEventListener('change', event => {
+  addFiles(event.currentTarget.files);
+  event.currentTarget.value = '';
+});
+const zone = get('drop-zone');
+zone.addEventListener('dragover', event => { event.preventDefault(); zone.classList.add('dragging'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('dragging'));
+zone.addEventListener('drop', event => {
+  event.preventDefault();
+  zone.classList.remove('dragging');
+  addFiles(event.dataTransfer.files);
+});
+// Standard stored ZIP entries preserve already-compressed JPEG/PNG bytes.
+// All archives are small enough for 32-bit ZIP offsets, and filenames use UTF-8.
+const crcTable = Uint32Array.from({length: 256}, (_, index) => {
+  let crc = index;
+  for (let bit = 0; bit < 8; bit++) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  return crc >>> 0;
+});
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function makeZip(entries) {
+  const encoder = new TextEncoder();
+  const parts = [], directory = [];
+  let offset = 0, directorySize = 0;
+  for (const {name, data} of entries) {
+    const filename = encoder.encode(name);
+    const checksum = crc32(data);
+    const local = new Uint8Array(30 + filename.length);
+    const l = new DataView(local.buffer);
+    l.setUint32(0, 0x04034b50, true);
+    l.setUint16(4, 20, true);
+    l.setUint16(6, 0x0800, true);
+    l.setUint16(12, 0x0021, true);
+    l.setUint32(14, checksum, true);
+    l.setUint32(18, data.length, true);
+    l.setUint32(22, data.length, true);
+    l.setUint16(26, filename.length, true);
+    local.set(filename, 30);
+    const central = new Uint8Array(46 + filename.length);
+    const c = new DataView(central.buffer);
+    c.setUint32(0, 0x02014b50, true);
+    c.setUint16(4, 20, true);
+    c.setUint16(6, 20, true);
+    c.setUint16(8, 0x0800, true);
+    c.setUint16(14, 0x0021, true);
+    c.setUint32(16, checksum, true);
+    c.setUint32(20, data.length, true);
+    c.setUint32(24, data.length, true);
+    c.setUint16(28, filename.length, true);
+    c.setUint32(42, offset, true);
+    central.set(filename, 46);
+    parts.push(local, data);
+    directory.push(central);
+    offset += local.length + data.length;
+    directorySize += central.length;
+  }
+  const end = new Uint8Array(22);
+  const e = new DataView(end.buffer);
+  e.setUint32(0, 0x06054b50, true);
+  e.setUint16(8, entries.length, true);
+  e.setUint16(10, entries.length, true);
+  e.setUint32(12, directorySize, true);
+  e.setUint32(16, offset, true);
+  return new Blob([...parts, ...directory, end], {type: 'application/zip'});
+}
 get('submission').addEventListener('submit', async event => {
   event.preventDefault();
-  const file = get('photo').files[0];
-  if (!file) return;
-  if (!/\.(jpe?g|png)$/i.test(file.name) || file.size > 25 * 1024 * 1024 || !file.size) {
-    get('status').textContent = "请选择一个非空且不超过 25 MB 的 JPEG 或 PNG 照片。";
-    return;
-  }
-  get('download').disabled = true;
+  if (busy || !items.length) return;
+  busy = true;
+  updateCount();
   try {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-    const packet = {
-      version: 1, language: "zh-Hans",
-      caption: get('caption').value.trim(), date_label: get('date').value.trim(),
-      location_label: get('location').value.trim(),
-      photo_name: file.name, photo_base64: dataUrl.split(',')[1]
-    };
-    const blob = new Blob([JSON.stringify(packet)], {type: 'application/json'});
+    const language = "zh-Hans";
+    // Capture the metadata and selected files before asynchronous image reads.
+    const selected = items.map(({file, card}) => ({
+      file,
+      caption: card.querySelector('.caption').value.trim(),
+      date_label: card.querySelector('.date').value.trim(),
+      location_label: card.querySelector('.location').value.trim()
+    }));
+    const submissions = [], entries = [];
+    for (const {file, caption, date_label, location_label} of selected) {
+      const extension = file.name.match(/\.(jpe?g|png)$/i)[0].toLowerCase();
+      const stem = file.name.slice(0, -extension.length).replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100) || 'photo';
+      const photoPath = 'photos/' + String(submissions.length + 1).padStart(3, '0') + '-' + stem + extension;
+      submissions.push({version: 1, language, caption, date_label, location_label,
+                        photo_name: file.name, photo_path: photoPath});
+      entries.push({name: photoPath, data: new Uint8Array(await file.arrayBuffer())});
+    }
+    entries.unshift({name: 'manifest.json', data: new TextEncoder().encode(JSON.stringify({version: 3, submissions}))});
+    const blob = makeZip(entries);
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = file.name.replace(/\.[^.]+$/, '') + '.album-submission.json';
+    const name = submissions.length === 1 ? selected[0].file.name.replace(/\.[^.]+$/, '') : 'photo-album-batch-' + Date.now();
+    link.download = name + '.album-submission.zip';
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    get('status').textContent = "文件已保存。请私下发送给相册整理者。如需提交另一张照片，请更换照片及相关信息后再次保存。";
+    get('status').textContent = text.success;
   } catch (error) {
-    get('status').textContent = "无法保存文件，请重试。";
-  } finally { get('download').disabled = false; }
+    get('status').textContent = text.error;
+  } finally {
+    busy = false;
+    updateCount();
+  }
 });
+updateCount();
 </script>
 </body>
 </html>

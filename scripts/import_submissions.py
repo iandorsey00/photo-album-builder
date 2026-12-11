@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from zipfile import ZipFile, is_zipfile
 
 from PIL import Image
 
@@ -23,12 +24,13 @@ PLAN_FIELDS = [
 ]
 MAX_PHOTO_BYTES = 25 * 1024 * 1024
 MAX_PACKET_BYTES = 36 * 1024 * 1024
+MAX_BATCH_BYTES = 128 * 1024 * 1024
+MAX_BATCH_PHOTOS = 100
+MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+MAX_BATCH_PHOTO_BYTES = 90 * 1024 * 1024
 
 
-def read_packet(path):
-    if path.stat().st_size > MAX_PACKET_BYTES:
-        raise ValueError('Submission file exceeds the size limit.')
-    packet = json.loads(path.read_text(encoding='utf-8-sig'))
+def validate_packet(packet, data=None):
     if not isinstance(packet, dict) or packet.get('version') != 1:
         raise ValueError('Unsupported submission format.')
     language = packet.get('language')
@@ -40,10 +42,11 @@ def read_packet(path):
         if not isinstance(value, str) or len(value) > maximum or '\x00' in value:
             raise ValueError(f'Invalid {field}.')
         fields[field] = value.strip()
-    try:
-        data = base64.b64decode(packet.get('photo_base64', ''), validate=True)
-    except (ValueError, TypeError, binascii.Error) as exc:
-        raise ValueError('Invalid image data.') from exc
+    if data is None:
+        try:
+            data = base64.b64decode(packet.get('photo_base64', ''), validate=True)
+        except (ValueError, TypeError, binascii.Error) as exc:
+            raise ValueError('Invalid image data.') from exc
     if not 0 < len(data) <= MAX_PHOTO_BYTES:
         raise ValueError('Photo must be nonempty and no larger than 25 MB.')
     with Image.open(BytesIO(data)) as photo:
@@ -55,6 +58,71 @@ def read_packet(path):
     fingerprint = sha256(json.dumps([photo_id, language, fields], sort_keys=True,
                                     ensure_ascii=False).encode('utf-8')).hexdigest()
     return language, fields, data, photo_id + extension, fingerprint
+
+
+def read_zip_packets(path):
+    """Read only the declared images; never extract archive paths to disk."""
+    with ZipFile(path) as archive:
+        entries = archive.infolist()
+        names = {entry.filename: entry for entry in entries}
+        if len(names) != len(entries) or len(entries) > MAX_BATCH_PHOTOS + 1:
+            raise ValueError('Invalid submission archive entries.')
+        manifest = names.get('manifest.json')
+        if manifest is None or manifest.file_size > MAX_MANIFEST_BYTES:
+            raise ValueError('Missing or oversized submission manifest.')
+        with archive.open(manifest) as stream:
+            manifest_data = stream.read(MAX_MANIFEST_BYTES + 1)
+        if len(manifest_data) > MAX_MANIFEST_BYTES:
+            raise ValueError('Oversized submission manifest.')
+        batch = json.loads(manifest_data.decode('utf-8-sig'))
+        if not isinstance(batch, dict) or batch.get('version') != 3:
+            raise ValueError('Unsupported submission archive format.')
+        submissions = batch.get('submissions')
+        if not isinstance(submissions, list) or not 1 <= len(submissions) <= MAX_BATCH_PHOTOS:
+            raise ValueError('A batch must contain between 1 and 100 photo submissions.')
+        expected = {'manifest.json'}
+        packets = []
+        total = 0
+        for item in submissions:
+            name = item.get('photo_path') if isinstance(item, dict) else None
+            if not isinstance(name, str) or not name.startswith('photos/') or name in expected:
+                raise ValueError('Invalid or duplicate photo path in manifest.')
+            filename = name.removeprefix('photos/')
+            if not filename or '/' in filename or '\\' in filename or filename in ('.', '..'):
+                raise ValueError('Photo paths must be files directly inside photos/.')
+            entry = names.get(name)
+            if entry is None or not 0 < entry.file_size <= MAX_PHOTO_BYTES:
+                raise ValueError('Missing or oversized photo in archive.')
+            total += entry.file_size
+            if total > MAX_BATCH_PHOTO_BYTES:
+                raise ValueError('Original photos exceed the 90 MB batch limit.')
+            with archive.open(entry) as stream:
+                data = stream.read(MAX_PHOTO_BYTES + 1)
+            if len(data) != entry.file_size:
+                raise ValueError('Invalid photo size in archive.')
+            packets.append(validate_packet(item, data))
+            expected.add(name)
+        if set(names) != expected:
+            raise ValueError('Archive contains files not declared in its manifest.')
+        return packets
+
+
+def read_packets(path):
+    size = path.stat().st_size
+    if size > MAX_BATCH_BYTES:
+        raise ValueError('Submission file exceeds the batch size limit.')
+    if path.suffix.lower() == '.zip' or is_zipfile(path):
+        return read_zip_packets(path)
+    packet = json.loads(path.read_text(encoding='utf-8-sig'))
+    if isinstance(packet, dict) and packet.get('version') == 2:
+        submissions = packet.get('submissions')
+        if not isinstance(submissions, list) or not 1 <= len(submissions) <= MAX_BATCH_PHOTOS:
+            raise ValueError('A batch must contain between 1 and 100 photo submissions.')
+        # Validate every photo in the batch before writing any of its images.
+        return [validate_packet(item) for item in submissions]
+    if size > MAX_PACKET_BYTES:
+        raise ValueError('Submission file exceeds the single-photo size limit.')
+    return [validate_packet(packet)]
 
 
 def spreadsheet_text(value):
@@ -100,36 +168,37 @@ def import_packets(root, plan, paths):
     imported = 0
     for path in paths:
         try:
-            language, fields, data, photo_name, fingerprint = read_packet(path)
+            packets = read_packets(path)
         except Exception as exc:
             raise ValueError(f'{path}: {exc}') from exc
-        if fingerprint in used_ids:
-            print(f'Skipped already imported: {path.name}')
-            continue
-        image_path = image_dir / photo_name
-        if image_path.is_symlink():
-            raise ValueError(f'Unexpected symlink: {image_path}')
-        image_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            with image_path.open('xb') as stream:
-                stream.write(data)
-        except FileExistsError:
-            if image_path.read_bytes() != data:
-                raise ValueError(f'Image path collision: {image_path}')
-        row = {
-            'order': str(next_order), 'relative_path': image_path.relative_to(root).as_posix(),
-            'include': 'no', 'submission_id': fingerprint,
-        }
-        for field, value in fields.items():
-            key = field
-            if language == 'zh-Hans' and shared_value(field, value, 'en') is None:
-                key += '_zh'
-            row[key] = spreadsheet_text(value)
-        rows.append(row)
-        used_ids.add(fingerprint)
-        next_order += 10
-        imported += 1
-        print(f'Queued for review: {path.name}')
+        for language, fields, data, photo_name, fingerprint in packets:
+            if fingerprint in used_ids:
+                print(f'Skipped already imported: {path.name}')
+                continue
+            image_path = image_dir / photo_name
+            if image_path.is_symlink():
+                raise ValueError(f'Unexpected symlink: {image_path}')
+            image_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                with image_path.open('xb') as stream:
+                    stream.write(data)
+            except FileExistsError:
+                if image_path.read_bytes() != data:
+                    raise ValueError(f'Image path collision: {image_path}')
+            row = {
+                'order': str(next_order), 'relative_path': image_path.relative_to(root).as_posix(),
+                'include': 'no', 'submission_id': fingerprint,
+            }
+            for field, value in fields.items():
+                key = field
+                if language == 'zh-Hans' and shared_value(field, value, 'en') is None:
+                    key += '_zh'
+                row[key] = spreadsheet_text(value)
+            rows.append(row)
+            used_ids.add(fingerprint)
+            next_order += 10
+            imported += 1
+            print(f'Queued for review: {path.name}')
     if imported:
         plan.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(dir=plan.parent, prefix='.plan-', suffix='.csv')
@@ -152,7 +221,8 @@ def main():
     args = parser.parse_args()
     paths = []
     for path in args.submissions:
-        paths.extend(sorted(path.glob('*.album-submission.json')) if path.is_dir() else [path])
+        paths.extend(sorted([*path.glob('*.album-submission.json'), *path.glob('*.album-submission.zip')])
+                     if path.is_dir() else [path])
     if not paths:
         parser.exit(1, 'Error: No submission files found.\n')
     try:

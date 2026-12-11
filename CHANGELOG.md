@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.2] - 2026-12-10
+
+### Added
+
+- Local browser test runner with disposable sample albums, PDF previews, style and language selection, and automated checks.
+- Batch drag-and-drop contribution forms in English, Simplified Chinese and bilingual editions, with individual dates, locations and descriptions.
+- Offline ZIP submissions containing original JPEG/PNG files and a JSON manifest; archive import validates each photo and preserves the original image bytes.
+- Intake review with thumbnails, select-all, downloadable photos and review CSV, and one-step publishing of selected test photos.
+
+### Changed
+
+- The classic preset now displays physical PDF page numbers on photo pages; set the numbering mode to `photo_pages` for the previous behavior.
+- Existing single-photo and batch JSON submissions remain supported, including duplicate detection across formats.
+
 ## [0.1.1] - 2026-12-08
 
 ### Added
